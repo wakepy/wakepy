@@ -697,8 +697,13 @@ def _format_dbus_call_error(exc: DBusCallError) -> str:
 
     # Extract the message from jeepney's DBusErrorResponse without importing
     # jeepney (optional dependency on non-Unix platforms).
-    name = getattr(cause, "name", None)
-    data = getattr(cause, "data", None)
+    try:
+        name = getattr(cause, "name", None)
+        data = getattr(cause, "data", None)
+    except Exception:  # noqa: BLE001
+        # A custom DBusAdapter may raise anything, also exceptions with
+        # properties that fail.
+        name = data = None
     if (
         isinstance(name, str)
         and isinstance(data, tuple)

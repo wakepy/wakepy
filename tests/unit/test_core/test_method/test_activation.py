@@ -239,6 +239,24 @@ class TestActivateMethod:
         ) in failure_text
         assert missing_bus_msg in caplog.text
 
+    @pytest.mark.usefixtures("empty_method_registry")
+    def test_method_enter_mode_dbus_error_with_failing_property(self):
+        """An exception from a custom adapter cannot stop the activation."""
+
+        class BrokenError(Exception):
+            @property
+            def data(self):
+                raise ValueError("no data")
+
+        error = DBusCallError("DBus call failed")
+        error.__cause__ = BrokenError("adapter failed")
+        method = get_test_method_class(caniuse=True, enter_mode=error)()
+        res, heartbeat = activate_method(method)
+        assert res.success is False
+        assert res.failure_stage == StageName.ACTIVATION
+        assert res.failure_reason == "adapter failed"
+        assert heartbeat is None
+
     @pytest.mark.parametrize(
         "exc_to_raise, expected_reason",
         [
