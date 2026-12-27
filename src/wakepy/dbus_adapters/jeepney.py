@@ -11,15 +11,12 @@ from jeepney.wrappers import unwrap_msg
 
 from wakepy.core import DBusAdapter, DBusMethodCall
 from wakepy.core.dbus import BusType
+from wakepy.core.dbus import DBusNotFoundError as DBusNotFoundError
 
 if typing.TYPE_CHECKING:
     from typing import Optional, Union
 
     TypeOfBus = Optional[Union[BusType, str]]
-
-
-class DBusNotFoundError(RuntimeError):
-    """Exception raised when the DBus session bus is not found."""
 
 
 class JeepneyDBusAdapter(DBusAdapter):

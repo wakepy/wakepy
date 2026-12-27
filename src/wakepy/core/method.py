@@ -20,6 +20,7 @@ from .constants import (
     PlatformType,
     StageName,
 )
+from .dbus import DBusNotFoundError
 from .heartbeat import Heartbeat
 from .platform import CURRENT_PLATFORM, get_platform_supported
 from .registry import register_method
@@ -297,6 +298,13 @@ class Method(ABC):
         try:
             return self.dbus_adapter.process(call)
         except Exception as exc:
+            logger.debug(
+                "DBus call of method '%s' on interface '%s' with args %s failed: %s",
+                call.method.name,
+                call.method.interface,
+                call.args,
+                exc,
+            )
             raise DBusCallError(
                 f"DBus call of method '{call.method.name}' on interface "
                 f"'{call.method.interface}' with args {call.args} failed with message: "
@@ -527,6 +535,8 @@ def caniuse_fails(method: Method) -> tuple[bool, str]:
 
     try:
         canuse = method.caniuse()
+    except DBusCallError as exc:
+        return True, _format_dbus_call_error(exc)
     except Exception as exc:  # noqa: BLE001
         # Skipping BLE001 as the Method.caniuse() call might literally cause
         # any type of Exception (Method can also be subclassed by users)
@@ -665,12 +675,46 @@ def _try_method_call(method: Method, mthdname: str) -> Tuple[MethodOutcome, str]
             )
         outcome = MethodOutcome.SUCCESS
         err_message = ""
+    except DBusCallError as exc:
+        err_message = _format_dbus_call_error(exc)
+        outcome = MethodOutcome.FAILURE
     except Exception as exc:  # noqa: BLE001
         # Skipping BLE001 as the Method call might literally cause any type
         # of Exception (Method can also be subclassed by users)
         err_message = repr(exc)
         outcome = MethodOutcome.FAILURE
     return outcome, err_message
+
+
+def _format_dbus_call_error(exc: DBusCallError) -> str:
+    """Return a concise user-facing message for a DBusCallError."""
+    cause = exc.__cause__
+    if cause is None:
+        return str(exc) or repr(exc)
+
+    if isinstance(cause, DBusNotFoundError):
+        return "dbus-daemon is not running."
+
+    # Extract the message from jeepney's DBusErrorResponse without importing
+    # jeepney (optional dependency on non-Unix platforms).
+    try:
+        name = getattr(cause, "name", None)
+        data = getattr(cause, "data", None)
+    except Exception:  # noqa: BLE001
+        # A custom DBusAdapter may raise anything, also exceptions with
+        # properties that fail.
+        name = data = None
+    if (
+        isinstance(name, str)
+        and isinstance(data, tuple)
+        and len(data) == 1
+        and isinstance(data[0], str)
+        and data[0].strip()
+        and str(cause) == f"[{name}] {data}"
+    ):
+        return data[0]
+
+    return str(cause) or repr(cause)
 
 
 def _rollback_with_exit(method: Method) -> None:

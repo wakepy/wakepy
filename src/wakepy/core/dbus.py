@@ -32,6 +32,10 @@ DBusAdapterTypeSeq = typing.Union[
 logger = logging.getLogger(__name__)
 
 
+class DBusNotFoundError(RuntimeError):
+    """Exception raised when the DBus session bus is not found."""
+
+
 class DBusAddress(NamedTuple):
     """The dbus object and interface specification. This uniquelly defines the
     interface to connect with."""

@@ -213,11 +213,8 @@ class _BaseActivationResult:
         Tried Methods (in the order of attempt):
         <BLANKLINE>
         1. org.freedesktop.PowerManagement
-            Reason: DBusCallError("DBus call of method 'Inhibit' on interface
-            'org.freedesktop.PowerManagement.Inhibit' with args ('wakepy', 'wakelock
-            active') failed with message: [org.freedesktop.DBus.Error.ServiceUnknown]
-            ('The name org.freedesktop.PowerManagement was not provided by any
-            .service files',)")
+            Reason: The name org.freedesktop.PowerManagement was not provided by any
+            .service files
         <BLANKLINE>
         2. org.gnome.SessionManager
             Reason: RuntimeError('Intentional failure here (for demo purposes)')
@@ -230,7 +227,7 @@ class _BaseActivationResult:
 
         >>> # Inline style
         >>> print(m.result.get_failure_text('inline'))
-        Could not activate wakepy Mode "keep.running"! Tried Methods (in the order of attempt): (#1, org.freedesktop.PowerManagement, Reason: DBusCallError("DBus call of method 'Inhibit' on interface 'org.freedesktop.PowerManagement.Inhibit' with args ('wakepy', 'wakelock active') failed with message: [org.freedesktop.DBus.Error.ServiceUnknown] ('The name org.freedesktop.PowerManagement was not provided by any .service files',)")), (#2, caffeinate, Reason: caffeinate is not supported on LINUX. The supported platforms are: MACOS), (#3, SetThreadExecutionState, Reason: SetThreadExecutionState is not supported on LINUX. The supported platforms are: WINDOWS). The format of each item in the list is (index, method_name, failure_reason).
+        Could not activate wakepy Mode "keep.running"! Tried Methods (in the order of attempt): (#1, org.freedesktop.PowerManagement, Reason: The name org.freedesktop.PowerManagement was not provided by any .service files), (#2, caffeinate, Reason: caffeinate is not supported on LINUX. The supported platforms are: MACOS), (#3, SetThreadExecutionState, Reason: SetThreadExecutionState is not supported on LINUX. The supported platforms are: WINDOWS). The format of each item in the list is (index, method_name, failure_reason).
 
         .. versionchanged:: 1.0.0.
 
@@ -388,12 +385,8 @@ class _BaseActivationResult:
         --------
         >>> print(result.get_detailed_summary_text())
           1. org.freedesktop.PowerManagement
-             FAIL: DBusCallError("DBus call of method 'Inhibit' on interface
-             'org.freedesktop.PowerManagement.Inhibit' with args ('wakepy',
-             'wakelock active') failed with message:
-             [org.freedesktop.DBus.Error.ServiceUnknown] ('The name
-             org.freedesktop.PowerManagement was not provided by any .service
-             files',)")
+             FAIL: The name org.freedesktop.PowerManagement was not provided by any
+             .service files
         <BLANKLINE>
           2. org.gnome.SessionManager
              SUCCESS
@@ -411,7 +404,7 @@ class _BaseActivationResult:
         .. seealso::  Use this when you need to understand why methods failed.\
             For compact output, use :meth:`get_summary_text`. To show only \
             failures, use :meth:`get_failure_text`.
-        """
+        """  # noqa: W505
         data = self._get_methods_tuples(
             success=success, fail=fail, unused=unused, unsupported=unsupported
         )
