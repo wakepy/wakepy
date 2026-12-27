@@ -145,24 +145,32 @@ class TestProcessDBusCall:
         ):
             assert method.process_dbus_call(DBusMethodCall(dbus_method))
 
-    def test_error_when_calling_dbus_methods(self, dbus_method: DBusMethod):
+    def test_error_when_calling_dbus_methods(self, dbus_method: DBusMethod, caplog):
         method = Method()
+        original_error = RuntimeError("Error from mocked DBusAdapter")
 
         class MockedDBusAdapter:
             def process(self, _: DBusMethodCall) -> object:
-                raise RuntimeError("Error from mocked DBusAdapter")
+                raise original_error
 
         method.dbus_adapter = MockedDBusAdapter()  # type: ignore[assignment]
 
         # When there's an error while calling a D-Bus method,
         # we get DBusCallError with message telling what went wrong
-        with pytest.raises(
-            DBusCallError,
-            match=re.escape(
-                "DBus call of method 'test-method' on interface '/foo' with args () failed with message: Error from mocked DBusAdapter"  # noqa: E501
-            ),
-        ):
-            assert method.process_dbus_call(DBusMethodCall(dbus_method))
+        with caplog.at_level("DEBUG", logger="wakepy.core.method"):
+            with pytest.raises(
+                DBusCallError,
+                match=re.escape(
+                    "DBus call of method 'test-method' on interface '/foo' with args () failed with message: Error from mocked DBusAdapter"  # noqa: E501
+                ),
+            ) as exc_info:
+                assert method.process_dbus_call(DBusMethodCall(dbus_method))
+
+        assert exc_info.value.__cause__ is original_error
+        assert (
+            "DBus call of method 'test-method' on interface '/foo' with args () "
+            "failed: Error from mocked DBusAdapter" in caplog.text
+        )
 
 
 def test_methodoutcome(assert_strenum_values):

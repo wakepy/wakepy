@@ -13,14 +13,26 @@ from tests.unit.test_core.testmethods import (
     FAILURE_REASON,
     METHOD_MISSING,
     METHOD_OPTIONS,
+    TestMethod,
     WakepyMethodTestError,
     combinations_of_test_methods,
     get_test_method_class,
 )
-from wakepy.core import Method, PlatformType
+from wakepy.core import (
+    ActivationResult,
+    BusType,
+    DBusAdapter,
+    DBusAddress,
+    DBusMethod,
+    DBusMethodCall,
+    Method,
+    PlatformType,
+)
 from wakepy.core.constants import IdentifiedPlatformType, StageName, StageNameValue
+from wakepy.core.dbus import DBusNotFoundError
 from wakepy.core.heartbeat import Heartbeat
 from wakepy.core.method import (
+    DBusCallError,
     activate_method,
     caniuse_fails,
     deactivate_method,
@@ -117,6 +129,217 @@ class TestActivateMethod:
         assert res.failure_stage == StageName.ACTIVATION
         assert "RuntimeError('failed')" in res.failure_reason
         assert heartbeat is None
+
+    @pytest.mark.usefixtures("empty_method_registry")
+    def test_method_enter_mode_dbus_error_response(self):
+        """DBusErrorResponse from jeepney shows its message text directly."""
+
+        class FakeDBusErrorResponse(Exception):
+            def __init__(self, name, data):
+                self.name = name
+                self.data = data
+                super().__init__(name, data)
+
+            def __str__(self):
+                return f"[{self.name}] {self.data}"
+
+        error_text = (
+            "The name org.freedesktop.PowerManagement was not provided by any "
+            ".service files"
+        )
+        call = DBusMethodCall(
+            DBusMethod(name="Inhibit", signature="ss").of(
+                DBusAddress(
+                    bus=BusType.SESSION,
+                    service="org.freedesktop.PowerManagement",
+                    path="/org/freedesktop/PowerManagement/Inhibit",
+                    interface="org.freedesktop.PowerManagement.Inhibit",
+                )
+            ),
+            ("wakepy", "wakelock active"),
+        )
+
+        class FailingAdapter(DBusAdapter):
+            def process(self, _: DBusMethodCall) -> object:
+                raise FakeDBusErrorResponse(
+                    "org.freedesktop.DBus.Error.ServiceUnknown",
+                    (error_text,),
+                )
+
+        class DBusTestMethod(TestMethod):
+            name = "org.freedesktop.PowerManagement"
+
+            def enter_mode(self):
+                self.process_dbus_call(call)
+
+        res, heartbeat = activate_method(DBusTestMethod(dbus_adapter=FailingAdapter()))
+        assert res.success is False
+        assert res.failure_stage == StageName.ACTIVATION
+        assert res.failure_reason == error_text
+        assert heartbeat is None
+        failure_text = ActivationResult(
+            [res], mode_name="keep.running"
+        ).get_failure_text()
+        assert "DBusCallError" not in failure_text
+        assert "org.freedesktop.DBus.Error.ServiceUnknown" not in failure_text
+        assert (
+            "  1. org.freedesktop.PowerManagement\n"
+            "     Reason: The name org.freedesktop.PowerManagement was not provided "
+            "by any\n"
+            "     .service files"
+        ) in failure_text
+
+    @pytest.mark.usefixtures("empty_method_registry")
+    def test_method_enter_mode_dbus_not_found_error(self, caplog):
+        """DBusNotFoundError prints concisely; DEBUG logs keep full details."""
+        missing_bus_msg = (
+            "The environment variable DBUS_SESSION_BUS_ADDRESS is not set! "
+            "To use dbus-based methods with jeepney, a session (not system) "
+            "bus (dbus-daemon process) must be running, and the address of the "
+            "bus should be available at the DBUS_SESSION_BUS_ADDRESS "
+            "environment variable. To check if you're running a session "
+            "dbus-daemon, run `ps -x | grep dbus-daemon`"
+        )
+        call = DBusMethodCall(
+            DBusMethod(name="Inhibit", signature="").of(
+                DBusAddress(
+                    bus=BusType.SESSION,
+                    service="org.gnome.SessionManager",
+                    path="/org/gnome/SessionManager",
+                    interface="org.gnome.SessionManager",
+                )
+            )
+        )
+
+        class MissingBusAdapter(DBusAdapter):
+            def process(self, _: DBusMethodCall) -> object:
+                raise DBusNotFoundError(missing_bus_msg)
+
+        class DBusTestMethod(TestMethod):
+            name = "org.gnome.SessionManager"
+
+            def enter_mode(self):
+                self.process_dbus_call(call)
+
+        with caplog.at_level("DEBUG", logger="wakepy.core.method"):
+            res, heartbeat = activate_method(
+                DBusTestMethod(dbus_adapter=MissingBusAdapter())
+            )
+        assert res.success is False
+        assert res.failure_stage == StageName.ACTIVATION
+        assert res.failure_reason == "dbus-daemon is not running."
+        assert heartbeat is None
+        failure_text = ActivationResult(
+            [res], mode_name="keep.running"
+        ).get_failure_text()
+        assert "DBusCallError" not in failure_text
+        assert "DBUS_SESSION_BUS_ADDRESS" not in failure_text
+        assert (
+            "  1. org.gnome.SessionManager\n     Reason: dbus-daemon is not running."
+        ) in failure_text
+        assert missing_bus_msg in caplog.text
+
+    @pytest.mark.parametrize(
+        "exc_to_raise, expected_reason",
+        [
+            pytest.param(
+                DBusCallError("Direct DBusCallError message"),
+                "Direct DBusCallError message",
+                id="direct-dbus-call-error",
+            ),
+            pytest.param(
+                DBusCallError(),
+                "DBusCallError()",
+                id="empty-direct-dbus-call-error",
+            ),
+        ],
+    )
+    def test_method_enter_mode_dbus_call_error_without_cause(
+        self, exc_to_raise, expected_reason
+    ):
+        method = get_test_method_class(caniuse=True, enter_mode=exc_to_raise)()
+        res, heartbeat = activate_method(method)
+        assert res.success is False
+        assert res.failure_stage == StageName.ACTIVATION
+        assert res.failure_reason == expected_reason
+        assert heartbeat is None
+
+    @pytest.mark.usefixtures("empty_method_registry")
+    @pytest.mark.parametrize(
+        "name, data, custom_str, expected",
+        [
+            ("org.example.Empty", (), None, "[org.example.Empty] ()"),
+            ("org.example.Blank", ("   ",), None, "[org.example.Blank] ('   ',)"),
+            ("org.example.Multi", ("a", "b"), None, "[org.example.Multi] ('a', 'b')"),
+            ("org.example.Int", (42,), None, "[org.example.Int] (42,)"),
+            ("org.example.Other", ("detail",), "custom text", "custom text"),
+        ],
+    )
+    def test_method_enter_mode_dbus_error_response_fallbacks(
+        self, name, data, custom_str, expected
+    ):
+        class FakeDBusErrorResponse(Exception):
+            def __init__(self, err_name, err_data):
+                self.name = err_name
+                self.data = err_data
+                super().__init__(err_name, err_data)
+
+            def __str__(self):
+                if custom_str is not None:
+                    return custom_str
+                return f"[{self.name}] {self.data}"
+
+        call = DBusMethodCall(
+            DBusMethod(name="Inhibit", signature="").of(
+                DBusAddress(
+                    bus=BusType.SESSION,
+                    service="org.example.Service",
+                    path="/org/example/Service",
+                    interface="org.example.Service",
+                )
+            )
+        )
+
+        class FailingAdapter(DBusAdapter):
+            def process(self, _: DBusMethodCall) -> object:
+                raise FakeDBusErrorResponse(name, data)
+
+        class DBusTestMethod(TestMethod):
+            name = "org.example.Service"
+
+            def enter_mode(self):
+                self.process_dbus_call(call)
+
+        res, _ = activate_method(DBusTestMethod(dbus_adapter=FailingAdapter()))
+        assert res.success is False
+        assert res.failure_reason == expected
+
+    @pytest.mark.usefixtures("empty_method_registry")
+    def test_method_enter_mode_dbus_cause_empty_str(self):
+        call = DBusMethodCall(
+            DBusMethod(name="Inhibit", signature="").of(
+                DBusAddress(
+                    bus=BusType.SESSION,
+                    service="org.example.Service",
+                    path="/org/example/Service",
+                    interface="org.example.Service",
+                )
+            )
+        )
+
+        class FailingAdapter(DBusAdapter):
+            def process(self, _: DBusMethodCall) -> object:
+                raise TimeoutError()
+
+        class DBusTestMethod(TestMethod):
+            name = "org.example.Service"
+
+            def enter_mode(self):
+                self.process_dbus_call(call)
+
+        res, _ = activate_method(DBusTestMethod(dbus_adapter=FailingAdapter()))
+        assert res.success is False
+        assert res.failure_reason == "TimeoutError()"
 
     def test_enter_mode_success(self):
         method = get_test_method_class(caniuse=True, enter_mode=None)()
@@ -379,6 +602,33 @@ class TestCanIUseFails:
 
         method = SomeMethod()
         assert caniuse_fails(method) == (True, str(err))
+
+    def test_dbus_call_error(self):
+        """DBusCallError raised in caniuse uses concise formatting."""
+        call = DBusMethodCall(
+            DBusMethod(name="Ping", signature="").of(
+                DBusAddress(
+                    bus=BusType.SESSION,
+                    service="org.example.Service",
+                    path="/org/example/Service",
+                    interface="org.example.Service",
+                )
+            )
+        )
+
+        class MissingBusAdapter(DBusAdapter):
+            def process(self, _: DBusMethodCall) -> object:
+                raise DBusNotFoundError(
+                    "The environment variable DBUS_SESSION_BUS_ADDRESS is not set!"
+                )
+
+        class SomeMethod(Method):
+            def caniuse(self):
+                self.process_dbus_call(call)
+                return True
+
+        method = SomeMethod(dbus_adapter=MissingBusAdapter())
+        assert caniuse_fails(method) == (True, "dbus-daemon is not running.")
 
 
 class TestDeactivateMethod:
